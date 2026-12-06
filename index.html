@@ -205,25 +205,25 @@
       <div class="role-card" tabindex="0" role="button" onclick="goTo('createSession')">
         <div class="tag">Ordinateur</div>
         <h3>Je suis le thérapeute</h3>
-        <p>Créez une séance, obtenez un code, et pilotez le motif, la vitesse et la direction pendant que le patient est dans le casque.</p>
+        <p>Ouvrez le panneau de pilotage : le motif, la vitesse et la direction se règlent en temps réel pendant que le patient est dans le casque.</p>
       </div>
-      <div class="role-card" tabindex="0" role="button" onclick="goTo('joinSession')">
+      <div class="role-card" tabindex="0" role="button" onclick="joinAsPatient()">
         <div class="tag">Casque VR</div>
         <h3>Je suis le patient</h3>
-        <p>Saisissez le code donné par le thérapeute pour afficher le champ visuel en plein écran dans le casque.</p>
+        <p>Touchez ici : le casque se connecte automatiquement au thérapeute, sans code à saisir.</p>
       </div>
     </div>
     <div id="modeInfo" class="disclaimer" style="margin-top:22px; font-size:12.5px;"></div>
     <button class="small-link" onclick="openSetupToEdit()" style="margin-top:22px;">⚙ Réglages de connexion</button>
-    <p class="mono" style="text-align:center; color:var(--muted); font-size:11px; margin-top:10px; opacity:0.6;">version 2026-12-06-c</p>
+    <p class="mono" style="text-align:center; color:var(--muted); font-size:11px; margin-top:10px; opacity:0.6;">version 2026-12-06-d</p>
   </section>
 
   <!-- ============ CREATE SESSION (therapist pre-screen) ============ -->
   <section id="createSession" class="screen">
     <div class="center-card">
-      <h2>Séance créée</h2>
-      <p>Communiquez ce code au dispositif porté par le patient.</p>
-      <div class="code-display mono" id="sessionCodeDisplay">----</div>
+      <h2>Séance prête</h2>
+      <p>Le casque du patient se connectera automatiquement. Aucun code à communiquer.</p>
+      <div class="code-display mono" id="sessionCodeDisplay" style="display:none;">----</div>
       <input type="text" class="code-input mono" id="pinSetupInput" maxlength="4" placeholder="PIN (optionnel)" style="font-size:18px; padding:10px;" autocomplete="off">
       <button class="btn btn-primary btn-block" onclick="enterTherapistPanel()">Ouvrir le panneau de pilotage</button>
       <button class="small-link" onclick="goTo('home')">← Retour</button>
@@ -241,24 +241,13 @@
     </div>
   </section>
 
-  <!-- ============ JOIN SESSION (patient pre-screen) ============ -->
-  <section id="joinSession" class="screen">
-    <div class="center-card">
-      <h2>Rejoindre la séance</h2>
-      <p>Entrez le code à 6 caractères affiché sur l'écran du thérapeute.</p>
-      <input type="text" class="code-input mono" id="joinCodeInput" maxlength="6" placeholder="------" autocomplete="off" autocapitalize="characters">
-      <button class="btn btn-primary btn-block" onclick="joinAsPatient()">Rejoindre</button>
-      <button class="small-link" onclick="goTo('home')">← Retour</button>
-    </div>
-  </section>
-
   <!-- ============ CREATE SESSION (therapist pre-screen) ============ -->
   <!-- (PIN field injected below via existing createSession section edit) -->
 
   <!-- ============ THERAPIST PANEL ============ -->
   <section id="therapist" class="screen">
     <div class="t-header">
-      <div class="code-chip mono">Code : <b id="tCodeChip">----</b></div>
+      <div class="code-chip mono">Séance : <b id="tCodeChip">cabinet</b></div>
       <div class="t-timer mono" id="tTimer">00:00</div>
       <button class="btn btn-ghost" style="padding:6px 12px; font-size:12px;" onclick="lockTherapistPanel()">🔒 Verrouiller</button>
       <div class="status-dot linked" id="tLinkStatus"><i></i><span id="tLinkText">Diffusion active</span></div>
@@ -590,13 +579,9 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 });
 
-const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'; // sans 0/O, 1/I/L (lisibles dans un casque)
-function genCode(){
-  const arr = new Uint32Array(6);
-  (window.crypto || window.msCrypto).getRandomValues(arr);
-  return Array.from(arr, n => CODE_ALPHABET[n % CODE_ALPHABET.length]).join('');
-}
-function normalizeCode(v){ return String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+// Canal unique et fixe : le patient n'a plus de code à saisir (usage personnel au cabinet).
+const FIXED_SESSION = 'CABINET';
+function genCode(){ return FIXED_SESSION; }
 
 /* ---------------- Therapist flow ---------------- */
 function createSessionFlow(){
@@ -617,7 +602,6 @@ function enterTherapistPanel(){
   role = 'therapist';
   const pinVal = document.getElementById('pinSetupInput').value.trim();
   if(pinVal) therapistPin = pinVal;
-  document.getElementById('tCodeChip').textContent = sessionCode;
   goTo('therapist');
   writeState(sessionCode, state);
   startTherapistPreview();
@@ -984,9 +968,7 @@ function acknowledgeEmergency(){
 
 /* ---------------- Patient flow ---------------- */
 function joinAsPatient(){
-  const val = normalizeCode(document.getElementById('joinCodeInput').value);
-  if(val.length !== 6){ return; }
-  sessionCode = val;
+  sessionCode = FIXED_SESSION;
   role = 'patient';
   goTo('patient');
   startPatientSync();
@@ -1067,21 +1049,33 @@ function stopPatientExtras(){
 
 const CONNECTION_STALE_MS = 7000;
 let lastFetchOkAt = 0;
+// Le patient n'affiche le stimulus que si le thérapeute est « vivant » : son état doit avoir changé
+// récemment (le heartbeat réécrit l'état toutes les 4 s). On compare des valeurs, jamais les horloges.
+let waitingForTherapist = true, lastSeenUpdatedAt = null, therapistLiveAt = 0;
+const THERAPIST_LIVE_MS = 15000;
 function startPatientSync(){
   clearInterval(pollInterval);
   lastFetchOkAt = 0;
+  waitingForTherapist = true; lastSeenUpdatedAt = null; therapistLiveAt = 0;
   pollInterval = setInterval(async ()=>{
     const remote = await readState(sessionCode);
     if(remote){
       lastFetchOkAt = Date.now(); // horloge du patient uniquement : pas de comparaison entre appareils
+      if(remote.updatedAt !== lastSeenUpdatedAt){
+        if(lastSeenUpdatedAt !== null) therapistLiveAt = Date.now();
+        lastSeenUpdatedAt = remote.updatedAt;
+      }
       const myStopAt = state.emergencyStopAt || 0;
       Object.assign(state, remote);
       // Ne jamais laisser une mise à jour distante annuler un arrêt d'urgence local plus récent
       if(myStopAt > (remote.emergencyStopAt || 0)){ state.emergencyStopAt = myStopAt; state.playing = false; }
       applyStereoLayout();
-      if(xrSession && (remote.ended || (remote.exitVrAt && remote.exitVrAt > xrEnterAt))){ try{ xrSession.end(); }catch(e){} }  // fin de séance côté thérapeute : sortie automatique de la VR
+      const rEnded = !!remote.ended, rExit = remote.exitVrAt || 0;
+      if(xrSession && ((rEnded && !xrEndedAtEnter) || rExit !== xrExitAtEnter)){ try{ xrSession.end(); }catch(e){} }
+      lastRemoteEnded = rEnded; lastRemoteExitVrAt = rExit;  // fin de séance côté thérapeute : sortie automatique de la VR
       document.getElementById('pausedBanner').style.display = state.playing ? 'none' : 'block';
     }
+    waitingForTherapist = !(therapistLiveAt && (Date.now() - therapistLiveAt) < THERAPIST_LIVE_MS);
     const fresh = lastFetchOkAt && (Date.now() - lastFetchOkAt) < CONNECTION_STALE_MS;
     const statusEl = document.getElementById('pLinkStatus');
     if(fresh){
@@ -1418,6 +1412,12 @@ function patientLoop(ts){
   if(state.playing){ frozenT = ts - patientStart; } else { patientStart = ts - frozenT; }
   const cL = document.getElementById('canvasL');
   const rectL = cL.getBoundingClientRect();
+  if(waitingForTherapist){
+    if(ctxL){ ctxL.fillStyle = '#000'; ctxL.fillRect(0, 0, rectL.width, rectL.height); }
+    if(ctxR){ const rR = document.getElementById('canvasR').getBoundingClientRect(); ctxR.fillStyle = '#000'; ctxR.fillRect(0, 0, rR.width, rR.height); }
+    requestAnimationFrame(patientLoop);
+    return;
+  }
   if(ctxL) drawFrame(ctxL, rectL.width, rectL.height, frozenT, state);
   if(state.stereo){
     const cR = document.getElementById('canvasR');
@@ -1435,7 +1435,7 @@ const XR_TEX_W = 1536;
 const XR_HALF_W = Math.tan(65 * Math.PI/180);   // ±65° en horizontal (marge au-delà du champ du casque)
 const XR_HALF_H = Math.tan(60 * Math.PI/180);   // ±60° en vertical
 const XR_DIST = 20;                              // distance (m) : disparité négligeable entre les deux yeux
-let xrSession = null, xrEnterAt = 0;
+let xrSession = null, xrEndedAtEnter = false, xrExitAtEnter = 0, lastRemoteEnded = false, lastRemoteExitVrAt = 0;
 
 async function checkImmersiveSupport(){
   try{
@@ -1457,7 +1457,7 @@ async function enterImmersive(){
   let session;
   try{ session = await navigator.xr.requestSession('immersive-vr'); }
   catch(e){ alert('Impossible de lancer le mode immersif : ' + ((e && e.message) || e)); return; }
-  xrSession = session; xrEnterAt = Date.now();
+  xrSession = session; xrEndedAtEnter = lastRemoteEnded; xrExitAtEnter = lastRemoteExitVrAt;
   document.getElementById('patientOverlay').style.display = 'none';
   requestWakeLock();
   try{
@@ -1501,7 +1501,7 @@ async function enterImmersive(){
     if(!pose) return;
     if(patientStart === null) patientStart = time;
     if(state.playing){ frozenT = time - patientStart; } else { patientStart = time - frozenT; }
-    drawFrame(x2, W, H, frozenT, state);
+    if(waitingForTherapist){ x2.fillStyle = '#000'; x2.fillRect(0, 0, W, H); } else drawFrame(x2, W, H, frozenT, state);
     gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
     gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindTexture(gl.TEXTURE_2D, tex);
