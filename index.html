@@ -215,7 +215,7 @@
     </div>
     <div id="modeInfo" class="disclaimer" style="margin-top:22px; font-size:12.5px;"></div>
     <button class="small-link" onclick="openSetupToEdit()" style="margin-top:22px;">⚙ Réglages de connexion</button>
-    <p class="mono" style="text-align:center; color:var(--muted); font-size:11px; margin-top:10px; opacity:0.6;">version 2026-12-06-a</p>
+    <p class="mono" style="text-align:center; color:var(--muted); font-size:11px; margin-top:10px; opacity:0.6;">version 2026-12-06-b</p>
   </section>
 
   <!-- ============ CREATE SESSION (therapist pre-screen) ============ -->
@@ -914,6 +914,7 @@ function togglePlay(){
 }
 function endSession(){
   state.playing = false;
+  state.ended = true;
   pushState();
   clearInterval(elapsedTimer);
   document.getElementById('recapText').textContent = buildRecap();
@@ -1070,6 +1071,7 @@ function startPatientSync(){
       // Ne jamais laisser une mise à jour distante annuler un arrêt d'urgence local plus récent
       if(myStopAt > (remote.emergencyStopAt || 0)){ state.emergencyStopAt = myStopAt; state.playing = false; }
       applyStereoLayout();
+      if(remote.ended && xrSession){ try{ xrSession.end(); }catch(e){} }  // fin de séance côté thérapeute : sortie automatique de la VR
       document.getElementById('pausedBanner').style.display = state.playing ? 'none' : 'block';
     }
     const fresh = lastFetchOkAt && (Date.now() - lastFetchOkAt) < CONNECTION_STALE_MS;
@@ -1504,7 +1506,12 @@ async function enterImmersive(){
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
   };
+  // Sortie de secours : maintenir la gâchette latérale (grip) d'une manette pendant 1,5 s
+  let sqTimer = null;
+  session.addEventListener('squeezestart', ()=>{ clearTimeout(sqTimer); sqTimer = setTimeout(()=>{ try{ session.end(); }catch(e){} }, 1500); });
+  session.addEventListener('squeezeend', ()=>{ clearTimeout(sqTimer); });
   session.addEventListener('end', ()=>{
+    clearTimeout(sqTimer);
     xrSession = null;
     document.getElementById('patientOverlay').style.display = 'flex';
   });
