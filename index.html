@@ -215,7 +215,7 @@
     </div>
     <div id="modeInfo" class="disclaimer" style="margin-top:22px; font-size:12.5px;"></div>
     <button class="small-link" onclick="openSetupToEdit()" style="margin-top:22px;">⚙ Réglages de connexion</button>
-    <p class="mono" style="text-align:center; color:var(--muted); font-size:11px; margin-top:10px; opacity:0.6;">version 2026-12-08-b</p>
+    <p class="mono" style="text-align:center; color:var(--muted); font-size:11px; margin-top:10px; opacity:0.6;">version 2026-12-08-d</p>
   </section>
 
   <!-- ============ CREATE SESSION (therapist pre-screen) ============ -->
@@ -912,7 +912,10 @@ function togglePlay(){
 function endSession(){
   state.playing = false;
   state.ended = true;
+  state.exitVrAt = Date.now(); // force aussi la sortie de la VR au casque
   pushState();
+  // renvoie l'ordre de sortie quelques secondes pour qu'il ne soit jamais manqué
+  let n = 0; const rep = setInterval(()=>{ if(++n > 6 || !sessionCode){ clearInterval(rep); return; } writeState(sessionCode, state); }, 700);
   clearInterval(elapsedTimer);
   document.getElementById('recapText').textContent = buildRecap();
   document.getElementById('recapModal').classList.add('show');
@@ -928,7 +931,7 @@ function closeRecap(){
   sessionCode = null;
   goTo('home');
   // Efface la séance côté serveur après avoir laissé au patient le temps de voir la pause
-  setTimeout(()=>{ deleteState(endedCode); }, 2500);
+  setTimeout(()=>{ deleteState(endedCode); }, 6000);
 }
 
 let syncFailures = 0;
@@ -1076,11 +1079,13 @@ function startPatientSync(){
       if(myStopAt > (remote.emergencyStopAt || 0)){ state.emergencyStopAt = myStopAt; state.playing = false; }
       applyStereoLayout();
       const rEnded = !!remote.ended, rExit = remote.exitVrAt || 0;
-      if(xrSession && ((rEnded && !xrEndedAtEnter) || rExit !== xrExitAtEnter)){ try{ xrSession.end(); }catch(e){} }
+      if(xrSession && ((rEnded && !xrEndedAtEnter) || rExit !== xrExitAtEnter)){ endXr(); }
       lastRemoteEnded = rEnded; lastRemoteExitVrAt = rExit;  // fin de séance côté thérapeute : sortie automatique de la VR
       document.getElementById('pausedBanner').style.display = state.playing ? 'none' : 'block';
     }
     waitingForTherapist = !(therapistLiveAt && (Date.now() - therapistLiveAt) < THERAPIST_LIVE_MS);
+    // Sécurité : si le thérapeute ne donne plus signe de vie pendant 60 s, on quitte la VR
+    if(xrSession && therapistLiveAt && (Date.now() - therapistLiveAt) > 60000) endXr();
     const fresh = lastFetchOkAt && (Date.now() - lastFetchOkAt) < CONNECTION_STALE_MS;
     const statusEl = document.getElementById('pLinkStatus');
     if(fresh){
@@ -1477,6 +1482,12 @@ function mat4mul(a, b){ // a * b, matrices 4x4 en colonnes
   }
   return o;
 }
+function endXr(){
+  // Sortie robuste : session.end(), puis rechargement forcé de la page si la VR ne se ferme pas
+  const sess = xrSession; if(!sess) return;
+  try{ sess.end(); }catch(e){}
+  setTimeout(()=>{ if(xrSession === sess) location.reload(); }, 1500);
+}
 async function enterImmersive(){
   if(!navigator.xr || xrSession) return;
   let session;
@@ -1522,6 +1533,9 @@ async function enterImmersive(){
 
   const onFrame = (time, frame)=>{
     session.requestAnimationFrame(onFrame);
+    try{ renderXr(time, frame); }catch(e){}
+  };
+  const renderXr = (time, frame)=>{
     const pose = frame.getViewerPose(space);
     if(!pose) return;
     if(patientStart === null) patientStart = time;
@@ -1541,10 +1555,10 @@ async function enterImmersive(){
   };
   // Sortie de secours : maintenir la gâchette latérale (grip) d'une manette pendant 1,5 s
   let sqTimer = null;
-  session.addEventListener('squeezestart', ()=>{ clearTimeout(sqTimer); sqTimer = setTimeout(()=>{ try{ session.end(); }catch(e){} }, 1500); });
+  session.addEventListener('squeezestart', ()=>{ clearTimeout(sqTimer); sqTimer = setTimeout(()=>{ endXr(); }, 1500); });
   session.addEventListener('squeezeend', ()=>{ clearTimeout(sqTimer); });
   // Autre sortie de secours : maintenir la gâchette (index) 2 s
-  session.addEventListener('selectstart', ()=>{ clearTimeout(sqTimer); sqTimer = setTimeout(()=>{ try{ session.end(); }catch(e){} }, 2000); });
+  session.addEventListener('selectstart', ()=>{ clearTimeout(sqTimer); sqTimer = setTimeout(()=>{ endXr(); }, 2000); });
   session.addEventListener('selectend', ()=>{ clearTimeout(sqTimer); });
   session.addEventListener('end', ()=>{
     clearTimeout(sqTimer);
